@@ -107,6 +107,24 @@ fn split_fields(line: &str, count: usize) -> Option<(Vec<&str>, &str)> {
     Some((tokens, rest.strip_prefix(' ').unwrap_or(rest)))
 }
 
+/// The tags of the transfers MEGAcmd's `transfers` lists as moving `path`,
+/// from or to: a row is `TYPE TAG SOURCEPATH DESTINYPATH PROGRESS STATE`,
+/// and either path may hold spaces, so a row is matched by the path itself,
+/// whole - followed by a space, as no longer path that begins with it is.
+pub fn transfers_of(output: &str, path: &str) -> Vec<String> {
+    let whole = format!("{path} ");
+    output
+        .lines()
+        .filter(|line| line.contains(&whole) || line.trim_end().ends_with(path))
+        .filter_map(|line| {
+            let tag = line.split_whitespace().nth(1)?;
+            tag.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| tag.to_owned())
+        })
+        .collect()
+}
+
 /// How far a transfer is, from the last bar MEGAcmd drew: `(3/9 MB: 33.33 %)`.
 pub fn share_of(said: &str) -> Option<f64> {
     let end = said.rfind(" %)")?;
@@ -199,6 +217,24 @@ mod tests {
         ] {
             assert_eq!(row_of(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn a_transfer_is_found_by_the_whole_path_it_moves() {
+        let said = "TYPE TAG SOURCEPATH                     DESTINYPATH                     PROGRESS            STATE \n\
+            \u{25bc}    285 /kilna-plugin-test/big/big.bin C:\\Work\\Dusk\\.take one.wav.part.mega 0.00% of   40.00 MB ACTIVE\n\
+            \u{25b2}    322 C:\\Work\\Dusk\\take one.wav /kilna-plugin-test/Dusk/take one.wav 12.50% of   60.00 MB ACTIVE\n\
+            \u{25b2}    323 C:\\Work\\Dusk\\take one.wav.bak /kilna-plugin-test/Dusk/take one.wav.bak 0.00% of   1.00 MB QUEUED\n";
+        assert_eq!(
+            transfers_of(said, "C:\\Work\\Dusk\\.take one.wav.part.mega"),
+            vec!["285"]
+        );
+        assert_eq!(
+            transfers_of(said, "C:\\Work\\Dusk\\take one.wav"),
+            vec!["322"]
+        );
+        assert!(transfers_of(said, "C:\\Work\\Dusk\\other.wav").is_empty());
+        assert!(transfers_of("", "C:\\Work").is_empty());
     }
 
     #[test]

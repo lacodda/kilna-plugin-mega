@@ -66,11 +66,11 @@ impl Words {
 
     pub fn unknown(self, command: &str) -> String {
         match self {
-            Self::English => {
-                format!("A storage plugin is asked put, get, list, stat or remove, not {command}.")
-            }
+            Self::English => format!(
+                "A storage plugin is asked put, get, list, stat, remove or cancel, not {command}."
+            ),
             Self::Russian => format!(
-                "Плагин хранилища отвечает на put, get, list, stat и remove, а не на {command}."
+                "Плагин хранилища отвечает на put, get, list, stat, remove и cancel, а не на {command}."
             ),
         }
     }

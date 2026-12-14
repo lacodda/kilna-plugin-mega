@@ -43,12 +43,15 @@ From there, **Take what is there** marks every file MEGA already holds at the sa
 | kilna asks | MEGAcmd does |
 | --- | --- |
 | `put` | `mkdir -p` the folder, then `put -c` the file into it, and waits until MEGA lists the file at its size |
-| `get` | `get` the file to a name of the plugin's own beside its place, then moves it into place whole |
+| `get` | `get` the file to `.{name}.mega` beside its place - a name kilna never lists - then moves it into place whole |
 | `list` | `ls -lR` the folder: every file and folder under it, with sizes |
 | `stat` | `ls -l` the one path |
 | `remove` | `mv` the file to MEGA's rubbish bin, from where it can still be brought back |
+| `cancel` | `transfers -c` the transfer kilna stopped, and takes away what it wrote of a file brought back |
 
 The plugin answers with what MEGA lists, never with what a command said it did, and kilna checks the size on its own: a file leaves the disk only once the cloud holds it whole. Progress is drawn from MEGAcmd's own bars.
+
+MEGAcmd moves files in a server of its own, which goes on once the client that asked is gone. So a transfer kilna stops is called off there with `cancel`, and every `put` and `get` first calls off what a stopped one left of the same file - after kilna itself was closed mid-transfer, say - so a stop never ends in a file arriving later.
 
 ## Settings
 
@@ -60,7 +63,7 @@ In kilna: **Settings → Plugins**.
 
 ## Status
 
-The plugin is checked against a real MEGA account on Windows: names in any script, a file named otherwise on the disk, a file brought back over an old one, a path that is not there. On macOS and Linux it is built and tested, and calls MEGAcmd the same way through `mega-exec`, but has not been run against a real account.
+The plugin is checked against a real MEGA account on Windows: names in any script, a file named otherwise on the disk, a file brought back over an old one, a path that is not there, a transfer stopped half way. On macOS and Linux it is built and tested, and calls MEGAcmd the same way through `mega-exec`, but has not been run against a real account.
 
 ## The protocol
 

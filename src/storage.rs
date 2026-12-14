@@ -57,6 +57,7 @@ pub fn answer(
         "list" => list(mega, words, &text("remote")?),
         "stat" => stat(mega, words, &text("remote")?),
         "remove" => remove(mega, words, &text("remote")?),
+        "cancel" => cancel(mega, words, subject),
         other => Err(words.unknown(other)),
     }
 }
@@ -67,6 +68,40 @@ fn failure(words: Words, command: &str, said: &Said) -> String {
         return words.not_logged_in();
     }
     words.failed(words.step(command), &said.reason())
+}
+
+/// Call off every transfer MEGAcmd's server still has under way from or to
+/// `path`. The server goes on moving a file once the client that asked for
+/// it is gone - kilna stopped the run, or kilna itself stopped - so each
+/// transfer starts by calling off what is left of the one before it.
+fn call_off(mega: &Mega, path: &str) -> Result<(), String> {
+    let listed = plain(mega, &["transfers", "--path-display-size=10000"])?;
+    for tag in listing::transfers_of(&listed.out, path) {
+        plain(mega, &["transfers", "-c", &tag])?;
+    }
+    Ok(())
+}
+
+/// What kilna asks after it stopped a `put` or a `get`: the transfer called
+/// off in MEGAcmd's server, and a file half brought back taken away.
+fn cancel(mega: &Mega, words: Words, subject: &Value) -> Result<Vec<Entry>, String> {
+    let stopped = subject.get("command").and_then(Value::as_str);
+    let local = subject
+        .get("subject")
+        .and_then(|inner| inner.get("local"))
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .ok_or_else(|| words.bad_subject("local"))?;
+    match stopped {
+        Some("get") => {
+            let landing = landing_of(local);
+            call_off(mega, &native(&landing))?;
+            let _ = std::fs::remove_file(&landing);
+        }
+        Some("put") => call_off(mega, &native(local))?,
+        _ => return Err(words.bad_subject("command")),
+    }
+    Ok(Vec::new())
 }
 
 /// A call with no bar to follow.
@@ -121,6 +156,7 @@ fn put(
         }
     }
     let local_text = native(local);
+    call_off(mega, &local_text)?;
     let into = format!("{folder}/");
     let mut on_said = |said: &str| {
         if let Some(share) = listing::share_of(said) {
@@ -196,7 +232,8 @@ fn listed(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String>
 ///
 /// MEGAcmd writes beside a file already at its target, as `name (1)`; so it
 /// writes to a name of the plugin's own, and the file takes `local` only
-/// once it is whole.
+/// once it is whole. What a stopped call left of the same file - under way
+/// in the server, or written - is called off and taken away first.
 fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entry>, String> {
     let fail = |cause: std::io::Error| words.failed(words.step("get"), &cause.to_string());
     if let Some(folder) = local
@@ -206,6 +243,7 @@ fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entr
         std::fs::create_dir_all(folder).map_err(fail)?;
     }
     let landing = landing_of(local);
+    call_off(mega, &native(&landing))?;
     let _ = std::fs::remove_file(&landing);
     let mut on_said = |said: &str| {
         if let Some(share) = listing::share_of(said) {
@@ -225,13 +263,13 @@ fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entr
 }
 
 /// Where a file being brought back lands first: beside its place, under a
-/// name no other call shares.
+/// name that begins with a dot - one kilna never lists - and is the same
+/// for every call about the same file, so the next call finds what a
+/// stopped one left.
 fn landing_of(local: &Path) -> PathBuf {
-    let mut name = local
-        .file_name()
-        .map(std::ffi::OsStr::to_os_string)
-        .unwrap_or_default();
-    name.push(format!(".mega-{}", std::process::id()));
+    let mut name = std::ffi::OsString::from(".");
+    name.push(local.file_name().unwrap_or_default());
+    name.push(".mega");
     local.with_file_name(name)
 }
 
@@ -290,12 +328,24 @@ mod tests {
     }
 
     #[test]
-    fn a_file_comes_back_beside_its_place_under_a_name_of_its_own() {
+    fn a_file_comes_back_beside_its_place_under_a_name_kilna_never_lists() {
         let landing = landing_of(Path::new("work/take.wav.part"));
         assert_eq!(landing.parent(), Some(Path::new("work")));
+        assert_eq!(landing.file_name().unwrap(), ".take.wav.part.mega");
+    }
+
+    #[test]
+    fn a_cancel_names_what_it_calls_off() {
+        let mega = Mega::nowhere();
+        let unnamed = serde_json::json!({ "command": "get", "subject": { "remote": "/a" } });
         assert_eq!(
-            landing.file_name().unwrap().to_string_lossy(),
-            format!("take.wav.part.mega-{}", std::process::id())
+            answer(&mega, Words::English, "cancel", &unnamed).unwrap_err(),
+            Words::English.bad_subject("local")
+        );
+        let unknown = serde_json::json!({ "command": "list", "subject": { "local": "a" } });
+        assert_eq!(
+            answer(&mega, Words::English, "cancel", &unknown).unwrap_err(),
+            Words::English.bad_subject("command")
         );
     }
 
