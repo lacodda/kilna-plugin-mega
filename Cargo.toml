@@ -1,0 +1,26 @@
+[package]
+name = "kilna-plugin-mega"
+version = "0.1.0"
+description = "Keeps a kilna space's files in MEGA, through MEGAcmd: sent up, listed, read back and brought down, each one checked by its size."
+authors = ["Kirill Lakhtachev <lahtachev@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/lacodda/kilna-plugin-mega"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+strip = true
+lto = "thin"

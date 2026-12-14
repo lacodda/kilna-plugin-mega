@@ -1,0 +1,141 @@
+//! What kilna hands the plugin, and what the plugin hands back.
+//!
+//! kilna's plugin protocol 1: `--manifest` prints what the plugin offers,
+//! `run` reads one invocation from stdin and prints one outcome to stdout.
+//! Since kilna v0.193 a manifest may name a storage service, and kilna asks
+//! such a plugin to `put`, `get`, `list`, `stat` and `remove` files, each
+//! with `"target": "storage"`; what the cloud holds comes back as `entries`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+/// The protocol this plugin speaks.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The service this plugin keeps files in, as kilna names it.
+pub const SERVICE: &str = "MEGA";
+
+/// What `--manifest` prints.
+pub fn manifest() -> Value {
+    json!({
+        "protocol_version": PROTOCOL_VERSION,
+        "name": "MEGA",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Keeps the space's files in MEGA, through MEGAcmd's own login.",
+        "descriptions": { "ru": "Хранит файлы пространства в MEGA через вход MEGAcmd." },
+        "storage": { "service": SERVICE },
+        "settings": [
+            {
+                "key": "megacmd",
+                "type": "text",
+                "default": "",
+                "label": "MEGAcmd folder",
+                "labels": { "ru": "Папка MEGAcmd" },
+                "description": "Where MEGAcmd is installed. Empty looks where its installer puts it.",
+                "descriptions": {
+                    "ru": "Куда установлен MEGAcmd. Пусто - там, куда его кладёт установщик."
+                },
+            }
+        ],
+        "commands": [],
+    })
+}
+
+/// One call, as kilna hands it.
+#[derive(Debug, Deserialize)]
+pub struct Invocation {
+    pub command: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub subject: Value,
+    #[serde(default)]
+    pub settings: Map<String, Value>,
+    /// The base of the window's language tag: `en`, `ru`.
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// A file or a folder the cloud holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    /// Its whole path in the cloud, from `/`.
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
+}
+
+/// What the plugin answers.
+#[derive(Debug, Default, Serialize)]
+pub struct Outcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Entry>,
+}
+
+impl Outcome {
+    pub fn entries(entries: Vec<Entry>) -> Self {
+        Self {
+            entries,
+            ..Self::default()
+        }
+    }
+
+    pub fn failed(error: String) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::default()
+        }
+    }
+}
+
+/// Say how far along a transfer is, on stderr, as kilna reads it.
+pub fn progress(share: f64, message: &str) {
+    eprintln!(
+        "{}",
+        json!({ "progress": share.clamp(0.0, 1.0), "message": message })
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_names_its_service_and_offers_no_button() {
+        let manifest = manifest();
+        assert_eq!(manifest["protocol_version"], 1);
+        assert_eq!(manifest["storage"]["service"], "MEGA");
+        assert_eq!(manifest["commands"], json!([]));
+        assert_eq!(manifest["settings"][0]["key"], "megacmd");
+    }
+
+    #[test]
+    fn an_answer_says_only_what_it_has() {
+        let said = serde_json::to_value(Outcome::entries(vec![
+            Entry {
+                path: "/kilna/a.wav".into(),
+                size: Some(3),
+                folder: false,
+            },
+            Entry {
+                path: "/kilna/b".into(),
+                size: None,
+                folder: true,
+            },
+        ]))
+        .unwrap();
+        assert_eq!(
+            said,
+            json!({ "entries": [
+                { "path": "/kilna/a.wav", "size": 3 },
+                { "path": "/kilna/b", "folder": true },
+            ]})
+        );
+    }
+}

@@ -1,0 +1,338 @@
+//! The five storage commands kilna asks, done with MEGAcmd.
+//!
+//! What the plugin answers is what MEGA lists, never what a command said it
+//! did: MEGAcmd may end a transfer at 100% without finishing it, and answer
+//! a file already queued with a failure. kilna asks again on its own after
+//! a `put`, and reads a file brought back itself; the plugin's part is to
+//! wait until MEGA lists what it was asked for, and to say what it lists.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::listing;
+use crate::mega::{Mega, Said};
+use crate::protocol::{Entry, progress};
+use crate::words::Words;
+
+/// What MEGAcmd answers when it has no session.
+const NOT_LOGGED_IN: i32 = 57;
+
+/// How often MEGA is asked again for a file it has not listed yet.
+const ASK_EVERY: Duration = Duration::from_secs(3);
+
+/// How long a file sent may take to be listed once MEGAcmd has let go of it.
+const LISTED_WITHIN: Duration = Duration::from_secs(600);
+
+/// One storage command, answered with what MEGA lists.
+pub fn answer(
+    mega: &Mega,
+    words: Words,
+    command: &str,
+    subject: &Value,
+) -> Result<Vec<Entry>, String> {
+    let text = |field: &str| {
+        subject
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| words.bad_subject(field))
+    };
+    match command {
+        "put" => {
+            let size = subject
+                .get("size")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| words.bad_subject("size"))?;
+            put(
+                mega,
+                words,
+                Path::new(&text("local")?),
+                &text("remote")?,
+                size,
+            )
+        }
+        "get" => get(mega, words, &text("remote")?, Path::new(&text("local")?)),
+        "list" => list(mega, words, &text("remote")?),
+        "stat" => stat(mega, words, &text("remote")?),
+        "remove" => remove(mega, words, &text("remote")?),
+        other => Err(words.unknown(other)),
+    }
+}
+
+/// A failure in words, or the session missing.
+fn failure(words: Words, command: &str, said: &Said) -> String {
+    if said.code == NOT_LOGGED_IN || said.reason().contains("Not logged in") {
+        return words.not_logged_in();
+    }
+    words.failed(words.step(command), &said.reason())
+}
+
+/// A call with no bar to follow.
+fn plain(mega: &Mega, args: &[&str]) -> Result<Said, String> {
+    mega.call(args, &mut |_| {})
+}
+
+/// A local path as MEGAcmd takes it. On Windows the client reads a path
+/// as `\\?\`-prefixed, where a forward slash is no separator - and kilna
+/// hands a path in whatever slashes the space's folder was set with.
+fn native(local: &Path) -> String {
+    let text = local.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('/', "\\")
+    } else {
+        text.into_owned()
+    }
+}
+
+/// The folder a path is in, from `/`.
+fn parent_of(remote: &str) -> &str {
+    match remote.trim_end_matches('/').rfind('/') {
+        Some(0) | None => "/",
+        Some(cut) => &remote[..cut],
+    }
+}
+
+fn name_of(remote: &str) -> &str {
+    remote
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+}
+
+/// Send `local` to `remote`, and answer with what MEGA then lists there.
+fn put(
+    mega: &Mega,
+    words: Words,
+    local: &Path,
+    remote: &str,
+    size: u64,
+) -> Result<Vec<Entry>, String> {
+    let folder = parent_of(remote);
+    // One folder made before the file goes: files sent into a folder that
+    // is not there yet each make one, and MEGA keeps folders of one name
+    // side by side.
+    if folder != "/" {
+        let made = plain(mega, &["mkdir", "-p", folder])?;
+        if made.code != 0 && !made.reason().contains("already exists") {
+            return Err(failure(words, "mkdir", &made));
+        }
+    }
+    let local_text = native(local);
+    let into = format!("{folder}/");
+    let mut on_said = |said: &str| {
+        if let Some(share) = listing::share_of(said) {
+            progress(share, words.sending());
+        }
+    };
+    let sent = mega.call(&["put", "-c", &local_text, &into], &mut on_said)?;
+    // A file MEGAcmd has queued already is answered as a failure; it is on
+    // its way all the same.
+    let queued = sent.reason().contains("Already exists");
+    if sent.code != 0 && !queued {
+        return Err(failure(words, "put", &sent));
+    }
+    // Sent under its name on the disk; named as kilna asked when the two
+    // differ.
+    let sent_as = format!(
+        "{}/{}",
+        folder.trim_end_matches('/'),
+        local
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    );
+    if sent_as != remote && listed(mega, words, remote)?.is_empty() {
+        let moved = plain(mega, &["mv", &sent_as, remote])?;
+        if moved.code != 0 {
+            return Err(failure(words, "put", &moved));
+        }
+    }
+    wait_listed(mega, words, remote, size)
+}
+
+/// Ask MEGA for `remote` until it lists it at `size`, or long enough that
+/// it will not: then whatever it lists, for kilna to judge.
+fn wait_listed(mega: &Mega, words: Words, remote: &str, size: u64) -> Result<Vec<Entry>, String> {
+    let until = Instant::now() + LISTED_WITHIN;
+    loop {
+        let there = listed(mega, words, remote)?;
+        let whole = there
+            .iter()
+            .any(|entry| !entry.folder && entry.size == Some(size));
+        if whole || Instant::now() >= until {
+            return Ok(there);
+        }
+        progress(1.0, words.finishing());
+        std::thread::sleep(ASK_EVERY);
+    }
+}
+
+/// What MEGA lists at `remote` itself: the file, the folder, or nothing.
+fn listed(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+    let said = plain(mega, &["ls", "-l", remote])?;
+    if said.not_found() {
+        return Ok(Vec::new());
+    }
+    if said.code != 0 {
+        return Err(failure(words, "stat", &said));
+    }
+    if listing::is_folder(remote, &said.out) {
+        return Ok(vec![Entry {
+            path: remote.to_owned(),
+            size: None,
+            folder: true,
+        }]);
+    }
+    Ok(listing::entries(remote, &said.out)
+        .into_iter()
+        .filter(|entry| entry.path == remote)
+        .collect())
+}
+
+/// Bring `remote` to `local`, exactly that name.
+///
+/// MEGAcmd writes beside a file already at its target, as `name (1)`; so it
+/// writes to a name of the plugin's own, and the file takes `local` only
+/// once it is whole.
+fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entry>, String> {
+    let fail = |cause: std::io::Error| words.failed(words.step("get"), &cause.to_string());
+    if let Some(folder) = local
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(folder).map_err(fail)?;
+    }
+    let landing = landing_of(local);
+    let _ = std::fs::remove_file(&landing);
+    let mut on_said = |said: &str| {
+        if let Some(share) = listing::share_of(said) {
+            progress(share, words.fetching());
+        }
+    };
+    let got = mega.call(&["get", remote, &native(&landing)], &mut on_said);
+    let landed = match got {
+        Ok(said) if said.code == 0 => std::fs::rename(&landing, local).map_err(fail),
+        Ok(said) => Err(failure(words, "get", &said)),
+        Err(error) => Err(error),
+    };
+    if landed.is_err() {
+        let _ = std::fs::remove_file(&landing);
+    }
+    landed.map(|()| Vec::new())
+}
+
+/// Where a file being brought back lands first: beside its place, under a
+/// name no other call shares.
+fn landing_of(local: &Path) -> PathBuf {
+    let mut name = local
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+        .unwrap_or_default();
+    name.push(format!(".mega-{}", std::process::id()));
+    local.with_file_name(name)
+}
+
+/// Every file and folder under `remote`; nothing when MEGA has no such
+/// folder.
+fn list(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+    let said = plain(mega, &["ls", "-lR", remote])?;
+    if said.not_found() {
+        return Ok(Vec::new());
+    }
+    if said.code != 0 {
+        return Err(failure(words, "list", &said));
+    }
+    Ok(listing::entries(remote, &said.out))
+}
+
+fn stat(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+    listed(mega, words, remote)
+}
+
+/// Into MEGA's rubbish bin, from where it can still be brought back. A file
+/// already gone is gone.
+fn remove(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+    if name_of(remote).is_empty() {
+        return Err(words.bad_subject("remote"));
+    }
+    let moved = plain(mega, &["mv", remote, "//bin/"])?;
+    if moved.code != 0 && !moved.not_found() {
+        return Err(failure(words, "remove", &moved));
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_in_the_folder_above_it() {
+        assert_eq!(
+            parent_of("/Channels/Dusk/2026-12/take.wav"),
+            "/Channels/Dusk/2026-12"
+        );
+        assert_eq!(parent_of("/take.wav"), "/");
+        assert_eq!(name_of("/Channels/Dusk/take.wav"), "take.wav");
+        assert_eq!(name_of("/"), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_local_path_has_one_kind_of_slash_on_windows() {
+        assert_eq!(
+            native(Path::new("C:/Channels/Dusk\\take one.wav")),
+            "C:\\Channels\\Dusk\\take one.wav"
+        );
+    }
+
+    #[test]
+    fn a_file_comes_back_beside_its_place_under_a_name_of_its_own() {
+        let landing = landing_of(Path::new("work/take.wav.part"));
+        assert_eq!(landing.parent(), Some(Path::new("work")));
+        assert_eq!(
+            landing.file_name().unwrap().to_string_lossy(),
+            format!("take.wav.part.mega-{}", std::process::id())
+        );
+    }
+
+    #[test]
+    fn a_missing_session_is_said_as_one() {
+        let said = Said {
+            code: NOT_LOGGED_IN,
+            out: String::new(),
+            err: "[err: Not logged in]".into(),
+        };
+        assert_eq!(
+            failure(Words::English, "put", &said),
+            Words::English.not_logged_in()
+        );
+        let other = Said {
+            code: 9,
+            out: String::new(),
+            err: "Over quota".into(),
+        };
+        assert_eq!(
+            failure(Words::English, "put", &other),
+            "MEGA could not send the file: Over quota"
+        );
+    }
+
+    #[test]
+    fn a_command_kilna_does_not_ask_is_refused_before_megacmd_is_called() {
+        let mega = Mega::nowhere();
+        assert!(
+            answer(&mega, Words::English, "share", &Value::Null)
+                .unwrap_err()
+                .contains("share")
+        );
+        let no_size = serde_json::json!({ "local": "a.wav", "remote": "/a.wav" });
+        assert_eq!(
+            answer(&mega, Words::English, "put", &no_size).unwrap_err(),
+            Words::English.bad_subject("size")
+        );
+    }
+}
