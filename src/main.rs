@@ -2,10 +2,10 @@
 //!
 //! A kilna storage plugin: an executable named `kilna-plugin-*`, run once
 //! per call. `--manifest` names the service; `run` reads one storage command
-//! from stdin - `put`, `get`, `list`, `stat` or `remove` - does it with
-//! MEGAcmd, under the session MEGAcmd is logged in with, and answers on
-//! stdout with what MEGA lists. The plugin keeps no password and no state of
-//! its own.
+//! from stdin - `put`, `get`, `list`, `stat`, `remove`, `cancel` or
+//! `picture` - does it with MEGAcmd, under the session MEGAcmd is logged in
+//! with, and answers on stdout with what MEGA lists. The plugin keeps no
+//! password and no state of its own.
 
 mod listing;
 mod mega;
@@ -71,10 +71,7 @@ fn run() -> Outcome {
         .get("megacmd")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
-    let answered = mega::Mega::locate(folder, words)
-        .and_then(|mega| storage::answer(&mega, words, &invocation.command, &invocation.subject));
-    match answered {
-        Ok(entries) => Outcome::entries(entries),
-        Err(error) => Outcome::failed(error),
-    }
+    mega::Mega::locate(folder, words)
+        .and_then(|mega| storage::answer(&mega, words, &invocation.command, &invocation.subject))
+        .unwrap_or_else(Outcome::failed)
 }

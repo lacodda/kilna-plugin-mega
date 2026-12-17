@@ -1,4 +1,5 @@
-//! The five storage commands kilna asks, done with MEGAcmd.
+//! The storage commands kilna asks, done with MEGAcmd: the five every
+//! storage plugin answers, `cancel`, and `picture`.
 //!
 //! What the plugin answers is what MEGA lists, never what a command said it
 //! did: MEGAcmd may end a transfer at 100% without finishing it, and answer
@@ -13,7 +14,7 @@ use serde_json::Value;
 
 use crate::listing;
 use crate::mega::{Mega, Said};
-use crate::protocol::{Entry, progress};
+use crate::protocol::{Entry, Outcome, progress};
 use crate::words::Words;
 
 /// What MEGAcmd answers when it has no session.
@@ -25,13 +26,14 @@ const ASK_EVERY: Duration = Duration::from_secs(3);
 /// How long a file sent may take to be listed once MEGAcmd has let go of it.
 const LISTED_WITHIN: Duration = Duration::from_secs(600);
 
-/// One storage command, answered with what MEGA lists.
+/// One storage command, answered with what MEGA lists - or, for a picture,
+/// with the file written.
 pub fn answer(
     mega: &Mega,
     words: Words,
     command: &str,
     subject: &Value,
-) -> Result<Vec<Entry>, String> {
+) -> Result<Outcome, String> {
     let text = |field: &str| {
         subject
             .get(field)
@@ -39,7 +41,7 @@ pub fn answer(
             .map(str::to_owned)
             .ok_or_else(|| words.bad_subject(field))
     };
-    match command {
+    let entries = match command {
         "put" => {
             let size = subject
                 .get("size")
@@ -58,8 +60,86 @@ pub fn answer(
         "stat" => stat(mega, words, &text("remote")?),
         "remove" => remove(mega, words, &text("remote")?),
         "cancel" => cancel(mega, words, subject),
+        "picture" => {
+            let size = Picture::of(&text("size")?).ok_or_else(|| words.bad_subject("size"))?;
+            return picture(
+                mega,
+                words,
+                &text("remote")?,
+                size,
+                Path::new(&text("local")?),
+            );
+        }
         other => Err(words.unknown(other)),
+    }?;
+    Ok(Outcome::entries(entries))
+}
+
+/// Which picture of a file kilna asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picture {
+    /// A square of 200 px, about 8 KB: for a tile.
+    Thumb,
+    /// Up to 1000 px on its longer side, about 70 KB: to look at.
+    Preview,
+}
+
+impl Picture {
+    fn of(size: &str) -> Option<Self> {
+        match size {
+            "thumb" => Some(Self::Thumb),
+            "preview" => Some(Self::Preview),
+            _ => None,
+        }
     }
+
+    /// The MEGAcmd command that brings it.
+    fn command(self) -> &'static str {
+        match self {
+            Self::Thumb => "thumbnail",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+/// The picture MEGA keeps of `remote`, written to `local` - without the
+/// file itself. MEGA keeps one of a picture and of a video, a frame of it,
+/// when the client that sent the file made it; of a sound, a text or a file
+/// sent without one it keeps none, and that is no failure: the answer names
+/// no file. Neither is a file no longer there.
+///
+/// Written to a name of the plugin's own first, and moved to `local` whole:
+/// a tile never draws half a picture.
+fn picture(
+    mega: &Mega,
+    words: Words,
+    remote: &str,
+    size: Picture,
+    local: &Path,
+) -> Result<Outcome, String> {
+    let fail = |cause: std::io::Error| words.failed(words.step("picture"), &cause.to_string());
+    if let Some(folder) = local
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(folder).map_err(fail)?;
+    }
+    let landing = landing_of(local);
+    let _ = std::fs::remove_file(&landing);
+    let said = plain(mega, &[size.command(), remote, &native(&landing)])?;
+    let written = std::fs::metadata(&landing).map_or(0, |meta| meta.len());
+    if said.code != 0 || written == 0 {
+        let _ = std::fs::remove_file(&landing);
+        if said.code == 0 || said.no_picture() || said.not_found() {
+            return Ok(Outcome::default());
+        }
+        return Err(failure(words, "picture", &said));
+    }
+    if let Err(cause) = std::fs::rename(&landing, local) {
+        let _ = std::fs::remove_file(&landing);
+        return Err(fail(cause));
+    }
+    Ok(Outcome::files(vec![local.to_string_lossy().into_owned()]))
 }
 
 /// A failure in words, or the session missing.
@@ -368,6 +448,30 @@ mod tests {
         assert_eq!(
             failure(Words::English, "put", &other),
             "MEGA could not send the file: Over quota"
+        );
+    }
+
+    #[test]
+    fn a_picture_names_its_size_and_where_it_goes() {
+        let mega = Mega::nowhere();
+        let sized =
+            |size: &str| serde_json::json!({ "remote": "/a.png", "size": size, "local": "a.jpg" });
+        assert_eq!(
+            answer(&mega, Words::English, "picture", &sized("huge")).unwrap_err(),
+            Words::English.bad_subject("size")
+        );
+        let nowhere = serde_json::json!({ "remote": "/a.png", "size": "thumb" });
+        assert_eq!(
+            answer(&mega, Words::English, "picture", &nowhere).unwrap_err(),
+            Words::English.bad_subject("local")
+        );
+        assert_eq!(
+            Picture::of("thumb").map(Picture::command),
+            Some("thumbnail")
+        );
+        assert_eq!(
+            Picture::of("preview").map(Picture::command),
+            Some("preview")
         );
     }
 

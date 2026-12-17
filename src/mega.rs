@@ -96,6 +96,16 @@ impl Said {
         self.err.contains(TURNED_AWAY) || self.out.contains(TURNED_AWAY)
     }
 
+    /// Whether MEGA keeps no picture of the file: a sound, a text, a file
+    /// sent by a client that made none. MEGAcmd ends the failure with
+    /// `: Not found`.
+    pub fn no_picture(&self) -> bool {
+        self.reason()
+            .trim_end_matches(']')
+            .trim_end()
+            .ends_with(": Not found")
+    }
+
     /// The last line MEGAcmd said on stderr - or else on stdout - that is
     /// not a bar, for a failure's reason.
     pub fn reason(&self) -> String {
@@ -350,5 +360,22 @@ mod tests {
             err: "[cmd ERR  Failed to get thumbnail /a.wav to C:\\a.jpg: Not found]".into(),
         };
         assert!(!failed.turned_away());
+    }
+
+    #[test]
+    fn a_file_without_a_picture_is_told_from_one_that_is_not_there() {
+        let soundless = Said {
+            code: 9,
+            out: String::new(),
+            err: "[2026-12-17_14-41-05.324500 cmd ERR  Failed to get thumbnail /Dusk/take.wav to \\\\?\\C:\\take.jpg: Not found]\n".into(),
+        };
+        assert!(soundless.no_picture());
+        assert!(!soundless.not_found());
+        let refused = Said {
+            code: 9,
+            out: String::new(),
+            err: "[cmd ERR  Failed to get thumbnail /a.png to C:\\a.jpg: Access denied]".into(),
+        };
+        assert!(!refused.no_picture());
     }
 }

@@ -5,6 +5,8 @@
 //! Since kilna v0.193 a manifest may name a storage service, and kilna asks
 //! such a plugin to `put`, `get`, `list`, `stat` and `remove` files, each
 //! with `"target": "storage"`; what the cloud holds comes back as `entries`.
+//! Since kilna v0.221 the service may offer more: this plugin offers
+//! `picture`, a file's picture without the file, which comes back in `files`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -15,6 +17,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The service this plugin keeps files in, as kilna names it.
 pub const SERVICE: &str = "MEGA";
 
+/// The storage commands it answers beyond the ones every storage plugin
+/// answers.
+pub const OFFERS: [&str; 1] = ["picture"];
+
 /// What `--manifest` prints.
 pub fn manifest() -> Value {
     json!({
@@ -23,7 +29,7 @@ pub fn manifest() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "description": "Keeps the space's files in MEGA, through MEGAcmd's own login.",
         "descriptions": { "ru": "Хранит файлы пространства в MEGA через вход MEGAcmd." },
-        "storage": { "service": SERVICE },
+        "storage": { "service": SERVICE, "offers": OFFERS },
         "settings": [
             {
                 "key": "megacmd",
@@ -76,12 +82,22 @@ pub struct Outcome {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<Entry>,
+    /// The files the command wrote, whole paths: a picture.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 impl Outcome {
     pub fn entries(entries: Vec<Entry>) -> Self {
         Self {
             entries,
+            ..Self::default()
+        }
+    }
+
+    pub fn files(files: Vec<String>) -> Self {
+        Self {
+            files,
             ..Self::default()
         }
     }
@@ -111,6 +127,7 @@ mod tests {
         let manifest = manifest();
         assert_eq!(manifest["protocol_version"], 1);
         assert_eq!(manifest["storage"]["service"], "MEGA");
+        assert_eq!(manifest["storage"]["offers"], json!(["picture"]));
         assert_eq!(manifest["commands"], json!([]));
         assert_eq!(manifest["settings"][0]["key"], "megacmd");
     }
@@ -137,5 +154,8 @@ mod tests {
                 { "path": "/kilna/b", "folder": true },
             ]})
         );
+        let pictured = serde_json::to_value(Outcome::files(vec!["C:/kilna/a.jpg".into()])).unwrap();
+        assert_eq!(pictured, json!({ "files": ["C:/kilna/a.jpg"] }));
+        assert_eq!(serde_json::to_value(Outcome::default()).unwrap(), json!({}));
     }
 }

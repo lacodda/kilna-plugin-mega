@@ -30,13 +30,13 @@ kilna can keep a space's files in a cloud as well as on the disk, and free the d
    curl -fsSL https://raw.githubusercontent.com/lacodda/kilna-plugin-mega/main/tools/install.sh | sh
    ```
 
-The installer puts the plugin in kilna's `plugins` folder. It needs kilna v0.193 or later. `KILNA_PLUGIN_MEGA_VERSION` pins a release, `KILNA_PLUGIN_MEGA_DIR` another folder.
+The installer puts the plugin in kilna's `plugins` folder. It needs kilna v0.193 or later; the pictures of files only MEGA holds need kilna v0.221. `KILNA_PLUGIN_MEGA_VERSION` pins a release, `KILNA_PLUGIN_MEGA_DIR` another folder.
 
 ## Using it
 
 In kilna: **Settings → Files → Cloud**. Choose **MEGA** as the storage plugin and a folder in MEGA, such as `/kilna/My space`, and save the profile. A file goes to the same place under that folder as it has under the space's media folder, so the cloud reads like the disk without kilna.
 
-From there, **Take what is there** marks every file MEGA already holds at the same size, sending nothing; **Send everything** sends what MEGA lacks, one file at a time; and a work's **Free space** sends its files and lets each one leave the disk only once MEGA lists it whole. A freed picture or video keeps a still in its place, and a click brings the file back.
+From there, **Take what is there** marks every file MEGA already holds at the same size, sending nothing; **Send everything** sends what MEGA lacks, one file at a time; and a work's **Free space** sends its files and lets each one leave the disk only once MEGA lists it whole. A freed picture or video keeps a still in its place. A picture or a video that only MEGA holds is drawn by the thumbnail MEGA keeps of it, and opened, by its 1000 px preview - neither brings the file itself down. **Download** brings it back.
 
 ## What it does with MEGA
 
@@ -48,8 +48,11 @@ From there, **Take what is there** marks every file MEGA already holds at the sa
 | `stat` | `ls -l` the one path |
 | `remove` | `mv` the file to MEGA's rubbish bin, from where it can still be brought back |
 | `cancel` | `transfers -c` the transfer kilna stopped, and takes away what it wrote of a file brought back |
+| `picture` | `thumbnail` (200 px, about 8 KB) or `preview` (up to 1000 px, about 70 KB) of the file, written beside its place and moved there whole; a file MEGA keeps no picture of - a sound, a text - is answered with none, not with a failure |
 
 The plugin answers with what MEGA lists, never with what a command said it did, and kilna checks the size on its own: a file leaves the disk only once the cloud holds it whole. Progress is drawn from MEGAcmd's own bars.
+
+MEGA keeps a picture of a file when the client that sent it made one: MEGAsync and MEGAcmd do for pictures, and for videos where they can read them.
 
 MEGAcmd's server answers only a few clients at once, and with more it turns some away - transfers among them. So the plugin runs at most two MEGAcmd calls at a time, whichever copy of it runs them, and a call turned away is made again, a little later each time.
 
@@ -65,11 +68,11 @@ In kilna: **Settings → Plugins**.
 
 ## Status
 
-The plugin is checked against a real MEGA account on Windows: names in any script, a file named otherwise on the disk, a file brought back over an old one, a path that is not there, a transfer stopped half way. On macOS and Linux it is built and tested, and calls MEGAcmd the same way through `mega-exec`, but has not been run against a real account.
+The plugin is checked against a real MEGA account on Windows: names in any script, a file named otherwise on the disk, a file brought back over an old one, a path that is not there, a transfer stopped half way, the pictures of a picture and of a video, and a sound that has none. On macOS and Linux it is built and tested, and calls MEGAcmd the same way through `mega-exec`, but has not been run against a real account.
 
 ## The protocol
 
-A kilna plugin is an executable run once per call: `--manifest` prints what it offers, `run` reads one invocation on stdin and prints one outcome on stdout. A storage plugin names its service in the manifest - `"storage": { "service": "MEGA" }` - and offers no buttons; kilna asks it `put`, `get`, `list`, `stat` and `remove` with `"target": "storage"`, and reads `entries` back. See [Writing a plugin](https://lacodda.github.io/kilna/guides/writing-a-plugin/).
+A kilna plugin is an executable run once per call: `--manifest` prints what it offers, `run` reads one invocation on stdin and prints one outcome on stdout. A storage plugin names its service in the manifest - `"storage": { "service": "MEGA", "offers": ["picture"] }` - and offers no buttons; kilna asks it `put`, `get`, `list`, `stat`, `remove` and `cancel` with `"target": "storage"`, and reads `entries` back. `offers` names the commands it answers beyond those: `picture` is asked with `remote`, `size` (`thumb` or `preview`) and `local`, and answers with the picture written in `files` - or with no file when there is none. See [Writing a plugin](https://lacodda.github.io/kilna/guides/writing-a-plugin/).
 
 ## License
 

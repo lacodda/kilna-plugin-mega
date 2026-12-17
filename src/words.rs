@@ -54,12 +54,14 @@ impl Words {
             (Self::English, "list") => "list the folder",
             (Self::English, "stat") => "find the file",
             (Self::English, "remove") => "move the file to its rubbish bin",
+            (Self::English, "picture") => "give the file's picture",
             (Self::English, _) => "make the folder",
             (Self::Russian, "put") => "отправить файл",
             (Self::Russian, "get") => "вернуть файл",
             (Self::Russian, "list") => "прочитать папку",
             (Self::Russian, "stat") => "найти файл",
             (Self::Russian, "remove") => "убрать файл в корзину",
+            (Self::Russian, "picture") => "отдать картинку файла",
             (Self::Russian, _) => "создать папку",
         }
     }
@@ -67,10 +69,10 @@ impl Words {
     pub fn unknown(self, command: &str) -> String {
         match self {
             Self::English => format!(
-                "A storage plugin is asked put, get, list, stat, remove or cancel, not {command}."
+                "This storage plugin is asked put, get, list, stat, remove, cancel or picture, not {command}."
             ),
             Self::Russian => format!(
-                "Плагин хранилища отвечает на put, get, list, stat, remove и cancel, а не на {command}."
+                "Этот плагин хранилища отвечает на put, get, list, stat, remove, cancel и picture, а не на {command}."
             ),
         }
     }
