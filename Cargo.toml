@@ -6,7 +6,7 @@ authors = ["Kirill Lakhtachev <lahtachev@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/lacodda/kilna-plugin-mega"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -51,6 +51,8 @@ From there, **Take what is there** marks every file MEGA already holds at the sa
 
 The plugin answers with what MEGA lists, never with what a command said it did, and kilna checks the size on its own: a file leaves the disk only once the cloud holds it whole. Progress is drawn from MEGAcmd's own bars.
 
+MEGAcmd's server answers only a few clients at once, and with more it turns some away - transfers among them. So the plugin runs at most two MEGAcmd calls at a time, whichever copy of it runs them, and a call turned away is made again, a little later each time.
+
 MEGAcmd moves files in a server of its own, which goes on once the client that asked is gone. So a transfer kilna stops is called off there with `cancel`, and every `put` and `get` first calls off what a stopped one left of the same file - after kilna itself was closed mid-transfer, say - so a stop never ends in a file arriving later.
 
 ## Settings

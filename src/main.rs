@@ -10,6 +10,7 @@
 mod listing;
 mod mega;
 mod protocol;
+mod slots;
 mod storage;
 mod words;
 

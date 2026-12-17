@@ -6,6 +6,10 @@
 //! pipes waits for an end that never comes, for as long as the server runs.
 //! So the client writes to files, and the plugin waits for the client alone
 //! and reads the files.
+//!
+//! Every call takes a slot first ([`crate::slots`]): the server turns
+//! clients away when too many come at once, and one turned away is asked
+//! again, a little later each time.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -14,10 +18,22 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::slots;
 use crate::words::Words;
 
 /// What MEGAcmd answers when it finds nothing at a path.
 pub const NOT_FOUND: i32 = 53;
+
+/// How many times a call the server turned away is made in all.
+const BUSY_TRIES: u32 = 6;
+
+/// How long the first wait after a call turned away is; each next is twice
+/// as long, about fifteen seconds in all.
+const BUSY_WAIT: Duration = Duration::from_millis(500);
+
+/// What the client says when the server would not take it: Windows' error
+/// 231, all of the server's pipes busy.
+const TURNED_AWAY: &str = "Failed to access server";
 
 /// How often a running command's output is read for how far it is.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -74,6 +90,12 @@ impl Said {
         self.code == NOT_FOUND || self.err.contains("Couldn't find")
     }
 
+    /// Whether the server turned the client away, too busy with others to
+    /// take it: the command was never run, and may be asked again.
+    pub fn turned_away(&self) -> bool {
+        self.err.contains(TURNED_AWAY) || self.out.contains(TURNED_AWAY)
+    }
+
     /// The last line MEGAcmd said on stderr - or else on stdout - that is
     /// not a bar, for a failure's reason.
     pub fn reason(&self) -> String {
@@ -119,8 +141,27 @@ impl Mega {
     }
 
     /// Run one command, telling `on_said` what it writes to stderr as it
-    /// writes it - where MEGAcmd draws its bars.
+    /// writes it - where MEGAcmd draws its bars. A call the server turned
+    /// away is made again, after a wait twice as long each time; what the
+    /// last one said is the answer.
     pub fn call(&self, args: &[&str], on_said: &mut dyn FnMut(&str)) -> Result<Said, String> {
+        let mut wait = BUSY_WAIT;
+        let mut tries = 1;
+        loop {
+            let said = {
+                let _slot = slots::take();
+                self.call_once(args, on_said)?
+            };
+            if !said.turned_away() || tries == BUSY_TRIES {
+                return Ok(said);
+            }
+            std::thread::sleep(wait);
+            wait *= 2;
+            tries += 1;
+        }
+    }
+
+    fn call_once(&self, args: &[&str], on_said: &mut dyn FnMut(&str)) -> Result<Said, String> {
         let out_path = scratch("out");
         let err_path = scratch("err");
         let said = self.call_into(args, &out_path, &err_path, on_said);
@@ -293,5 +334,21 @@ mod tests {
             err: String::new(),
         };
         assert!(gone.not_found());
+    }
+
+    #[test]
+    fn a_client_turned_away_is_told_from_a_command_that_failed() {
+        let busy = Said {
+            code: -1,
+            out: String::new(),
+            err: "Failed to access server: 231\n".into(),
+        };
+        assert!(busy.turned_away());
+        let failed = Said {
+            code: 9,
+            out: String::new(),
+            err: "[cmd ERR  Failed to get thumbnail /a.wav to C:\\a.jpg: Not found]".into(),
+        };
+        assert!(!failed.turned_away());
     }
 }
