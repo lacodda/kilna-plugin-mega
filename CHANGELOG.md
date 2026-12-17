@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.0] - 2026-12-17
+
+### Bug Fixes
+- Run at most two MEGAcmd calls at once, and retry one turned away
+
+### Features
+- Give a file's picture without bringing the file
+
 ## [0.2.0] - 2026-12-14
 
 ### Features
