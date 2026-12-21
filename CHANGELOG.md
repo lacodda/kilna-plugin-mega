@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.4.0] - 2026-12-20
+
+### Features
+- Move a file inside MEGA, and pick the MEGAcmd folder in a dialog
+
+### Breaking Changes
+- The MEGAcmd folder is a `folder` setting, which a kilna before v0.257 cannot read; the plugin needs kilna v0.257.
+
 ## [0.3.0] - 2026-12-17
 
 ### Bug Fixes
