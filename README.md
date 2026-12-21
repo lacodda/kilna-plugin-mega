@@ -30,13 +30,13 @@ kilna can keep a space's files in a cloud as well as on the disk, and free the d
    curl -fsSL https://raw.githubusercontent.com/lacodda/kilna-plugin-mega/main/tools/install.sh | sh
    ```
 
-The installer puts the plugin in kilna's `plugins` folder. It needs kilna v0.193 or later; the pictures of files only MEGA holds need kilna v0.221. `KILNA_PLUGIN_MEGA_VERSION` pins a release, `KILNA_PLUGIN_MEGA_DIR` another folder.
+The installer puts the plugin in kilna's `plugins` folder. It needs kilna v0.257 or later: its MEGAcmd folder is chosen in the system's dialog, a kind of setting an older kilna cannot read. Plugin v0.3.0 is the last for an older kilna. `KILNA_PLUGIN_MEGA_VERSION` pins a release, `KILNA_PLUGIN_MEGA_DIR` another folder.
 
 ## Using it
 
 In kilna: **Settings → Files → Cloud**. Choose **MEGA** as the storage plugin and a folder in MEGA, such as `/kilna/My space`, and save the profile. A file goes to the same place under that folder as it has under the space's media folder, so the cloud reads like the disk without kilna.
 
-From there, **Take what is there** marks every file MEGA already holds at the same size, sending nothing; **Send everything** sends what MEGA lacks, one file at a time; and a work's **Free space** sends its files and lets each one leave the disk only once MEGA lists it whole. A freed picture or video keeps a still in its place. A picture or a video that only MEGA holds is drawn by the thumbnail MEGA keeps of it, and opened, by its 1000 px preview - neither brings the file itself down. **Download** brings it back.
+From there, **Take what is there** marks every file MEGA already holds at the same size, sending nothing; **Send everything** sends what MEGA lacks, one file at a time; and a work's **Free space** sends its files and lets each one leave the disk only once MEGA lists it whole. A freed picture or video keeps a still in its place. A picture or a video that only MEGA holds is drawn by the thumbnail MEGA keeps of it, and opened, by its 1000 px preview - neither brings the file itself down. **Download** brings it back. A file MEGA holds that moves on the disk - renamed, carried into a folder, or with its work's folder - takes its copy in MEGA along, moved there without coming down (kilna v0.257).
 
 ## What it does with MEGA
 
@@ -49,6 +49,7 @@ From there, **Take what is there** marks every file MEGA already holds at the sa
 | `remove` | `mv` the file to MEGA's rubbish bin, from where it can still be brought back |
 | `cancel` | `transfers -c` the transfer kilna stopped, and takes away what it wrote of a file brought back |
 | `picture` | `thumbnail` (200 px, about 8 KB) or `preview` (up to 1000 px, about 70 KB) of the file, written beside its place and moved there whole; a file MEGA keeps no picture of - a sound, a text - is answered with none, not with a failure |
+| `move` | `mkdir -p` the folder the file goes to, then `mv` the file there inside MEGA - no byte comes down; never onto a file already there |
 
 The plugin answers with what MEGA lists, never with what a command said it did, and kilna checks the size on its own: a file leaves the disk only once the cloud holds it whole. Progress is drawn from MEGAcmd's own bars.
 
@@ -64,7 +65,7 @@ In kilna: **Settings → Plugins**.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `megacmd` | empty | The folder MEGAcmd is installed in. Empty looks where its installer puts it: `%LOCALAPPDATA%\MEGAcmd` or `%ProgramFiles%\MEGAcmd` on Windows, `/Applications/MEGAcmd.app/Contents/MacOS` on macOS, the `PATH` on Linux. |
+| `megacmd` | empty | The folder MEGAcmd is installed in, chosen with **Choose…** or written by hand. Empty looks where its installer puts it: `%LOCALAPPDATA%\MEGAcmd` or `%ProgramFiles%\MEGAcmd` on Windows, `/Applications/MEGAcmd.app/Contents/MacOS` on macOS, the `PATH` on Linux. |
 
 ## Status
 
@@ -72,7 +73,7 @@ The plugin is checked against a real MEGA account on Windows: names in any scrip
 
 ## The protocol
 
-A kilna plugin is an executable run once per call: `--manifest` prints what it offers, `run` reads one invocation on stdin and prints one outcome on stdout. A storage plugin names its service in the manifest - `"storage": { "service": "MEGA", "offers": ["picture"] }` - and offers no buttons; kilna asks it `put`, `get`, `list`, `stat`, `remove` and `cancel` with `"target": "storage"`, and reads `entries` back. `offers` names the commands it answers beyond those: `picture` is asked with `remote`, `size` (`thumb` or `preview`) and `local`, and answers with the picture written in `files` - or with no file when there is none. See [Writing a plugin](https://lacodda.github.io/kilna/guides/writing-a-plugin/).
+A kilna plugin is an executable run once per call: `--manifest` prints what it offers, `run` reads one invocation on stdin and prints one outcome on stdout. A storage plugin names its service in the manifest - `"storage": { "service": "MEGA", "offers": ["picture", "move"] }` - and offers no buttons; kilna asks it `put`, `get`, `list`, `stat`, `remove` and `cancel` with `"target": "storage"`, and reads `entries` back. `offers` names the commands it answers beyond those: `picture` is asked with `remote`, `size` (`thumb` or `preview`) and `local`, and answers with the picture written in `files` - or with no file when there is none; `move` is asked with `from` and `to`, and answers with the entry at `to`. See [Writing a plugin](https://lacodda.github.io/kilna/guides/writing-a-plugin/).
 
 ## License
 

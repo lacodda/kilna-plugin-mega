@@ -2,8 +2,8 @@
 //!
 //! A kilna storage plugin: an executable named `kilna-plugin-*`, run once
 //! per call. `--manifest` names the service; `run` reads one storage command
-//! from stdin - `put`, `get`, `list`, `stat`, `remove`, `cancel` or
-//! `picture` - does it with MEGAcmd, under the session MEGAcmd is logged in
+//! from stdin - `put`, `get`, `list`, `stat`, `remove`, `cancel`, `picture`
+//! or `move` - does it with MEGAcmd, under the session MEGAcmd is logged in
 //! with, and answers on stdout with what MEGA lists. The plugin keeps no
 //! password and no state of its own.
 

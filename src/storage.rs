@@ -1,5 +1,5 @@
 //! The storage commands kilna asks, done with MEGAcmd: the five every
-//! storage plugin answers, `cancel`, and `picture`.
+//! storage plugin answers, `cancel`, `picture` and `move`.
 //!
 //! What the plugin answers is what MEGA lists, never what a command said it
 //! did: MEGAcmd may end a transfer at 100% without finishing it, and answer
@@ -59,6 +59,7 @@ pub fn answer(
         "list" => list(mega, words, &text("remote")?),
         "stat" => stat(mega, words, &text("remote")?),
         "remove" => remove(mega, words, &text("remote")?),
+        "move" => move_file(mega, words, &text("from")?, &text("to")?),
         "cancel" => cancel(mega, words, subject),
         "picture" => {
             let size = Picture::of(&text("size")?).ok_or_else(|| words.bad_subject("size"))?;
@@ -383,6 +384,35 @@ fn remove(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String>
     Ok(Vec::new())
 }
 
+/// Move `from` to `to` inside MEGA, its bytes never coming down, the
+/// folder `to` is in made first; and answer with what MEGA then lists at
+/// `to`. Never onto a file there already: kilna asks only when `to` is
+/// free, and one found there is answered as it is, for kilna to judge.
+fn move_file(mega: &Mega, words: Words, from: &str, to: &str) -> Result<Vec<Entry>, String> {
+    if name_of(from).is_empty() {
+        return Err(words.bad_subject("from"));
+    }
+    if name_of(to).is_empty() {
+        return Err(words.bad_subject("to"));
+    }
+    let there = listed(mega, words, to)?;
+    if !there.is_empty() {
+        return Ok(there);
+    }
+    let folder = parent_of(to);
+    if folder != "/" {
+        let made = plain(mega, &["mkdir", "-p", folder])?;
+        if made.code != 0 && !made.reason().contains("already exists") {
+            return Err(failure(words, "mkdir", &made));
+        }
+    }
+    let moved = plain(mega, &["mv", from, to])?;
+    if moved.code != 0 {
+        return Err(failure(words, "move", &moved));
+    }
+    listed(mega, words, to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,6 +502,26 @@ mod tests {
         assert_eq!(
             Picture::of("preview").map(Picture::command),
             Some("preview")
+        );
+    }
+
+    #[test]
+    fn a_move_names_both_its_places_before_megacmd_is_called() {
+        let mega = Mega::nowhere();
+        let to_nowhere = serde_json::json!({ "from": "/a.wav" });
+        assert_eq!(
+            answer(&mega, Words::English, "move", &to_nowhere).unwrap_err(),
+            Words::English.bad_subject("to")
+        );
+        let from_the_top = serde_json::json!({ "from": "/", "to": "/b/a.wav" });
+        assert_eq!(
+            answer(&mega, Words::English, "move", &from_the_top).unwrap_err(),
+            Words::English.bad_subject("from")
+        );
+        let onto_the_top = serde_json::json!({ "from": "/a.wav", "to": "/" });
+        assert_eq!(
+            answer(&mega, Words::English, "move", &onto_the_top).unwrap_err(),
+            Words::English.bad_subject("to")
         );
     }
 
