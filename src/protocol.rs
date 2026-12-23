@@ -32,6 +32,7 @@ pub fn manifest() -> Value {
         "protocol_version": PROTOCOL_VERSION,
         "name": "MEGA",
         "version": env!("CARGO_PKG_VERSION"),
+        "repository": env!("CARGO_PKG_REPOSITORY"),
         "description": "Keeps the space's files in MEGA, through MEGAcmd's own login.",
         "descriptions": { "ru": "Хранит файлы пространства в MEGA через вход MEGAcmd." },
         "storage": { "service": SERVICE, "offers": OFFERS },
