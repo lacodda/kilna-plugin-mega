@@ -1,5 +1,5 @@
 //! The storage commands kilna asks, done with MEGAcmd: the five every
-//! storage plugin answers, `cancel`, `picture` and `move`.
+//! storage plugin answers, `cancel`, `picture`, `move` and `prune`.
 //!
 //! What the plugin answers is what MEGA lists, never what a command said it
 //! did: MEGAcmd may end a transfer at 100% without finishing it, and answer
@@ -60,6 +60,7 @@ pub fn answer(
         "stat" => stat(mega, words, &text("remote")?),
         "remove" => remove(mega, words, &text("remote")?),
         "move" => move_file(mega, words, &text("from")?, &text("to")?),
+        "prune" => prune(mega, words, &text("remote")?, &text("above")?),
         "cancel" => cancel(mega, words, subject),
         "picture" => {
             let size = Picture::of(&text("size")?).ok_or_else(|| words.bad_subject("size"))?;
@@ -413,6 +414,59 @@ fn move_file(mega: &Mega, words: Words, from: &str, to: &str) -> Result<Vec<Entr
     listed(mega, words, to)
 }
 
+/// The folders to look at, the lowest first: `remote`, then each one over
+/// it, short of `above`. None when `remote` is not under `above`.
+fn up_to<'a>(remote: &'a str, above: &str) -> Vec<&'a str> {
+    let top = format!("{}/", above.trim_end_matches('/'));
+    let mut folders = Vec::new();
+    let mut folder = remote.trim_end_matches('/');
+    while folder.starts_with(&top) && folder.len() > top.len() {
+        folders.push(folder);
+        folder = parent_of(folder);
+    }
+    folders
+}
+
+/// Take away the folder `remote` when it holds nothing, then each one over
+/// it that this leaves empty, never `above`; and answer with the ones that
+/// went. Each is asked what it holds just before it goes - and goes into the
+/// rubbish bin, so that a file another client put there that moment can
+/// still be brought back.
+fn prune(mega: &Mega, words: Words, remote: &str, above: &str) -> Result<Vec<Entry>, String> {
+    let folders = up_to(remote, above);
+    if folders.is_empty() {
+        return Err(words.bad_subject("above"));
+    }
+    let mut taken = Vec::new();
+    for folder in folders {
+        let there = listed(mega, words, folder)?;
+        // Gone already: the one over it may be empty all the same.
+        let Some(entry) = there.first() else {
+            continue;
+        };
+        if !entry.folder {
+            break;
+        }
+        let held = plain(mega, &["ls", "-lR", folder])?;
+        if held.code != 0 {
+            return Err(failure(words, "list", &held));
+        }
+        if !listing::holds_nothing(&held.out) {
+            break;
+        }
+        let moved = plain(mega, &["mv", folder, "//bin/"])?;
+        if moved.code != 0 && !moved.not_found() {
+            return Err(failure(words, "prune", &moved));
+        }
+        taken.push(Entry {
+            path: folder.to_owned(),
+            size: None,
+            folder: true,
+        });
+    }
+    Ok(taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,6 +576,24 @@ mod tests {
         assert_eq!(
             answer(&mega, Words::English, "move", &onto_the_top).unwrap_err(),
             Words::English.bad_subject("to")
+        );
+    }
+
+    #[test]
+    fn folders_are_looked_at_from_the_lowest_up_to_the_one_that_stays() {
+        assert_eq!(
+            up_to("/Dusk/v1/takes/", "/Dusk"),
+            ["/Dusk/v1/takes", "/Dusk/v1"]
+        );
+        assert_eq!(up_to("/v1", "/"), ["/v1"]);
+        for outside in ["/Dusk", "/Dusk 2/v1", "/Dawn", "/"] {
+            assert!(up_to(outside, "/Dusk").is_empty(), "{outside}");
+        }
+        let mega = Mega::nowhere();
+        let itself = serde_json::json!({ "remote": "/Dusk", "above": "/Dusk" });
+        assert_eq!(
+            answer(&mega, Words::English, "prune", &itself).unwrap_err(),
+            Words::English.bad_subject("above")
         );
     }
 

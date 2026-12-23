@@ -50,6 +50,7 @@ From there, **Take what is there** marks every file MEGA already holds at the sa
 | `cancel` | `transfers -c` the transfer kilna stopped, and takes away what it wrote of a file brought back |
 | `picture` | `thumbnail` (200 px, about 8 KB) or `preview` (up to 1000 px, about 70 KB) of the file, written beside its place and moved there whole; a file MEGA keeps no picture of - a sound, a text - is answered with none, not with a failure |
 | `move` | `mkdir -p` the folder the file goes to, then `mv` the file there inside MEGA - no byte comes down; never onto a file already there |
+| `prune` | `ls` the folder and, when it holds nothing, `mv` it to the rubbish bin; then the one over it, up to the space's own folder (kilna v1.25) |
 
 The plugin answers with what MEGA lists, never with what a command said it did, and kilna checks the size on its own: a file leaves the disk only once the cloud holds it whole. Progress is drawn from MEGAcmd's own bars.
 
@@ -73,7 +74,7 @@ The plugin is checked against a real MEGA account on Windows: names in any scrip
 
 ## The protocol
 
-A kilna plugin is an executable run once per call: `--manifest` prints what it offers, `run` reads one invocation on stdin and prints one outcome on stdout. A storage plugin names its service in the manifest - `"storage": { "service": "MEGA", "offers": ["picture", "move"] }` - and offers no buttons; kilna asks it `put`, `get`, `list`, `stat`, `remove` and `cancel` with `"target": "storage"`, and reads `entries` back. `offers` names the commands it answers beyond those: `picture` is asked with `remote`, `size` (`thumb` or `preview`) and `local`, and answers with the picture written in `files` - or with no file when there is none; `move` is asked with `from` and `to`, and answers with the entry at `to`. See [Writing a plugin](https://lacodda.github.io/kilna/guides/writing-a-plugin/).
+A kilna plugin is an executable run once per call: `--manifest` prints what it offers, `run` reads one invocation on stdin and prints one outcome on stdout. A storage plugin names its service in the manifest - `"storage": { "service": "MEGA", "offers": ["picture", "move", "prune"] }` - and offers no buttons; kilna asks it `put`, `get`, `list`, `stat`, `remove` and `cancel` with `"target": "storage"`, and reads `entries` back. `offers` names the commands it answers beyond those: `picture` is asked with `remote`, `size` (`thumb` or `preview`) and `local`, and answers with the picture written in `files` - or with no file when there is none; `move` is asked with `from` and `to`, and answers with the entry at `to`; `prune` is asked with `remote` and `above`, and answers with the folders that went. See [Writing a plugin](https://lacodda.github.io/kilna/guides/writing-a-plugin/).
 
 ## License
 

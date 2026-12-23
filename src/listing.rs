@@ -57,6 +57,18 @@ pub fn is_folder(listed: &str, output: &str) -> bool {
         .any(|folder| folder == listed)
 }
 
+/// Whether a listing of a folder shows nothing in it. Read the other way
+/// round from [`entries`]: a line that is neither blank, nor the column
+/// heads, nor a folder's name is something, whatever it says - a row this
+/// plugin cannot read must not pass for an empty folder.
+pub fn holds_nothing(output: &str) -> bool {
+    output.lines().map(str::trim).all(|line| {
+        line.is_empty()
+            || line.starts_with("FLAGS ")
+            || line.ends_with(':') && row_of(line).is_none()
+    })
+}
+
 fn join(folder: &str, name: &str) -> String {
     format!("{}/{name}", folder.trim_end_matches('/'))
 }
@@ -170,6 +182,20 @@ mod tests {
             path: path.into(),
             size: None,
             folder: true,
+        }
+    }
+
+    #[test]
+    fn a_folder_is_empty_only_when_every_line_is_a_heading() {
+        let heads = "/a/v1: \r\nFLAGS VERS      SIZE            DATE       NAME\r\na/v1:\r\n";
+        assert!(holds_nothing(heads));
+        for row in [
+            "----    1            4 22Dec2026 21:56:59 take.wav",
+            "----    1            4 22Dec2026 21:56:59 a name that ends so:",
+            "d---    -            - 22Dec2026 21:56:58 v2",
+            "a row of a MEGAcmd to come",
+        ] {
+            assert!(!holds_nothing(&format!("{heads}{row}\r\n")), "{row}");
         }
     }
 

@@ -8,7 +8,8 @@
 //! Since kilna v0.221 the service may offer more: this plugin offers
 //! `picture`, a file's picture without the file, which comes back in `files`,
 //! and - since kilna v0.257 - `move`, which takes a file to other steps in
-//! MEGA, its bytes never coming down. Since kilna v0.257 a setting may be a
+//! MEGA, its bytes never coming down; and, since kilna v1.25, `prune`, which
+//! takes away the folders a move left empty. Since kilna v0.257 a setting may be a
 //! `folder`, chosen in the system's dialog: an older kilna cannot read such
 //! a manifest, so this plugin needs v0.257.
 
@@ -23,7 +24,7 @@ pub const SERVICE: &str = "MEGA";
 
 /// The storage commands it answers beyond the ones every storage plugin
 /// answers.
-pub const OFFERS: [&str; 2] = ["picture", "move"];
+pub const OFFERS: [&str; 3] = ["picture", "move", "prune"];
 
 /// What `--manifest` prints.
 pub fn manifest() -> Value {
@@ -131,7 +132,10 @@ mod tests {
         let manifest = manifest();
         assert_eq!(manifest["protocol_version"], 1);
         assert_eq!(manifest["storage"]["service"], "MEGA");
-        assert_eq!(manifest["storage"]["offers"], json!(["picture", "move"]));
+        assert_eq!(
+            manifest["storage"]["offers"],
+            json!(["picture", "move", "prune"])
+        );
         assert_eq!(manifest["commands"], json!([]));
         assert_eq!(manifest["settings"][0]["key"], "megacmd");
         assert_eq!(
