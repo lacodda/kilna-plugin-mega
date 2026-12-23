@@ -1,6 +1,6 @@
 [package]
 name = "kilna-plugin-mega"
-version = "0.4.0"
+version = "0.5.0"
 description = "Keeps a kilna space's files in MEGA, through MEGAcmd: sent up, listed, read back and brought down, each one checked by its size."
 authors = ["Kirill Lakhtachev <lahtachev@gmail.com>"]
 license = "MIT"

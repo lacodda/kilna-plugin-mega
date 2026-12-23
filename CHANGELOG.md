@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.0] - 2026-12-23
+
+### Features
+- Take away the folders a move leaves empty
+- Say where the plugin is developed, for kilna to tell of a newer one
+
 ## [0.4.0] - 2026-12-20
 
 ### Features
