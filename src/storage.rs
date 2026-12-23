@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::listing;
 use crate::mega::{Mega, Said};
-use crate::protocol::{Entry, Outcome, progress};
+use crate::protocol::{Entry, Fault, Outcome, Stop, progress};
 use crate::words::Words;
 
 /// What MEGAcmd answers when it has no session.
@@ -28,12 +28,7 @@ const LISTED_WITHIN: Duration = Duration::from_secs(600);
 
 /// One storage command, answered with what MEGA lists - or, for a picture,
 /// with the file written.
-pub fn answer(
-    mega: &Mega,
-    words: Words,
-    command: &str,
-    subject: &Value,
-) -> Result<Outcome, String> {
+pub fn answer(mega: &Mega, words: Words, command: &str, subject: &Value) -> Result<Outcome, Fault> {
     let text = |field: &str| {
         subject
             .get(field)
@@ -72,7 +67,7 @@ pub fn answer(
                 Path::new(&text("local")?),
             );
         }
-        other => Err(words.unknown(other)),
+        other => Err(words.unknown(other).into()),
     }?;
     Ok(Outcome::entries(entries))
 }
@@ -118,7 +113,7 @@ fn picture(
     remote: &str,
     size: Picture,
     local: &Path,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, Fault> {
     let fail = |cause: std::io::Error| words.failed(words.step("picture"), &cause.to_string());
     if let Some(folder) = local
         .parent()
@@ -139,24 +134,37 @@ fn picture(
     }
     if let Err(cause) = std::fs::rename(&landing, local) {
         let _ = std::fs::remove_file(&landing);
-        return Err(fail(cause));
+        return Err(fail(cause).into());
     }
     Ok(Outcome::files(vec![local.to_string_lossy().into_owned()]))
 }
 
-/// A failure in words, or the session missing.
-fn failure(words: Words, command: &str, said: &Said) -> String {
-    if said.code == NOT_LOGGED_IN || said.reason().contains("Not logged in") {
-        return words.not_logged_in();
+/// A failure in words - and whether it is of MEGA as a whole: no session, no
+/// room or traffic left, no answer. The next file would fail the same way.
+fn failure(words: Words, command: &str, said: &Said) -> Fault {
+    let reason = said.reason();
+    let low = reason.to_lowercase();
+    if said.code == NOT_LOGGED_IN || low.contains("not logged in") {
+        return Fault::of_settings(words.not_logged_in());
     }
-    words.failed(words.step(command), &said.reason())
+    let stop = if low.contains("quota") {
+        Some(Stop::Quota)
+    } else if low.contains("unable to connect") || low.contains("couldn't connect") {
+        Some(Stop::Unreachable)
+    } else {
+        None
+    };
+    Fault {
+        said: words.failed(words.step(command), &reason),
+        stop,
+    }
 }
 
 /// Call off every transfer MEGAcmd's server still has under way from or to
 /// `path`. The server goes on moving a file once the client that asked for
 /// it is gone - kilna stopped the run, or kilna itself stopped - so each
 /// transfer starts by calling off what is left of the one before it.
-fn call_off(mega: &Mega, path: &str) -> Result<(), String> {
+fn call_off(mega: &Mega, path: &str) -> Result<(), Fault> {
     let listed = plain(mega, &["transfers", "--path-display-size=10000"])?;
     for tag in listing::transfers_of(&listed.out, path) {
         plain(mega, &["transfers", "-c", &tag])?;
@@ -166,7 +174,7 @@ fn call_off(mega: &Mega, path: &str) -> Result<(), String> {
 
 /// What kilna asks after it stopped a `put` or a `get`: the transfer called
 /// off in MEGAcmd's server, and a file half brought back taken away.
-fn cancel(mega: &Mega, words: Words, subject: &Value) -> Result<Vec<Entry>, String> {
+fn cancel(mega: &Mega, words: Words, subject: &Value) -> Result<Vec<Entry>, Fault> {
     let stopped = subject.get("command").and_then(Value::as_str);
     let local = subject
         .get("subject")
@@ -181,14 +189,14 @@ fn cancel(mega: &Mega, words: Words, subject: &Value) -> Result<Vec<Entry>, Stri
             let _ = std::fs::remove_file(&landing);
         }
         Some("put") => call_off(mega, &native(local))?,
-        _ => return Err(words.bad_subject("command")),
+        _ => return Err(words.bad_subject("command").into()),
     }
     Ok(Vec::new())
 }
 
 /// A call with no bar to follow.
-fn plain(mega: &Mega, args: &[&str]) -> Result<Said, String> {
-    mega.call(args, &mut |_| {})
+fn plain(mega: &Mega, args: &[&str]) -> Result<Said, Fault> {
+    Ok(mega.call(args, &mut |_| {})?)
 }
 
 /// A local path as MEGAcmd takes it. On Windows the client reads a path
@@ -226,7 +234,7 @@ fn put(
     local: &Path,
     remote: &str,
     size: u64,
-) -> Result<Vec<Entry>, String> {
+) -> Result<Vec<Entry>, Fault> {
     let folder = parent_of(remote);
     // One folder made before the file goes: files sent into a folder that
     // is not there yet each make one, and MEGA keeps folders of one name
@@ -273,7 +281,7 @@ fn put(
 
 /// Ask MEGA for `remote` until it lists it at `size`, or long enough that
 /// it will not: then whatever it lists, for kilna to judge.
-fn wait_listed(mega: &Mega, words: Words, remote: &str, size: u64) -> Result<Vec<Entry>, String> {
+fn wait_listed(mega: &Mega, words: Words, remote: &str, size: u64) -> Result<Vec<Entry>, Fault> {
     let until = Instant::now() + LISTED_WITHIN;
     loop {
         let there = listed(mega, words, remote)?;
@@ -289,7 +297,7 @@ fn wait_listed(mega: &Mega, words: Words, remote: &str, size: u64) -> Result<Vec
 }
 
 /// What MEGA lists at `remote` itself: the file, the folder, or nothing.
-fn listed(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+fn listed(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, Fault> {
     let said = plain(mega, &["ls", "-l", remote])?;
     if said.not_found() {
         return Ok(Vec::new());
@@ -316,7 +324,7 @@ fn listed(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String>
 /// writes to a name of the plugin's own, and the file takes `local` only
 /// once it is whole. What a stopped call left of the same file - under way
 /// in the server, or written - is called off and taken away first.
-fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entry>, String> {
+fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entry>, Fault> {
     let fail = |cause: std::io::Error| words.failed(words.step("get"), &cause.to_string());
     if let Some(folder) = local
         .parent()
@@ -334,9 +342,11 @@ fn get(mega: &Mega, words: Words, remote: &str, local: &Path) -> Result<Vec<Entr
     };
     let got = mega.call(&["get", remote, &native(&landing)], &mut on_said);
     let landed = match got {
-        Ok(said) if said.code == 0 => std::fs::rename(&landing, local).map_err(fail),
+        Ok(said) if said.code == 0 => {
+            std::fs::rename(&landing, local).map_err(|cause| fail(cause).into())
+        }
         Ok(said) => Err(failure(words, "get", &said)),
-        Err(error) => Err(error),
+        Err(error) => Err(error.into()),
     };
     if landed.is_err() {
         let _ = std::fs::remove_file(&landing);
@@ -357,7 +367,7 @@ fn landing_of(local: &Path) -> PathBuf {
 
 /// Every file and folder under `remote`; nothing when MEGA has no such
 /// folder.
-fn list(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+fn list(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, Fault> {
     let said = plain(mega, &["ls", "-lR", remote])?;
     if said.not_found() {
         return Ok(Vec::new());
@@ -368,15 +378,15 @@ fn list(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
     Ok(listing::entries(remote, &said.out))
 }
 
-fn stat(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+fn stat(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, Fault> {
     listed(mega, words, remote)
 }
 
 /// Into MEGA's rubbish bin, from where it can still be brought back. A file
 /// already gone is gone.
-fn remove(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String> {
+fn remove(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, Fault> {
     if name_of(remote).is_empty() {
-        return Err(words.bad_subject("remote"));
+        return Err(words.bad_subject("remote").into());
     }
     let moved = plain(mega, &["mv", remote, "//bin/"])?;
     if moved.code != 0 && !moved.not_found() {
@@ -389,12 +399,12 @@ fn remove(mega: &Mega, words: Words, remote: &str) -> Result<Vec<Entry>, String>
 /// folder `to` is in made first; and answer with what MEGA then lists at
 /// `to`. Never onto a file there already: kilna asks only when `to` is
 /// free, and one found there is answered as it is, for kilna to judge.
-fn move_file(mega: &Mega, words: Words, from: &str, to: &str) -> Result<Vec<Entry>, String> {
+fn move_file(mega: &Mega, words: Words, from: &str, to: &str) -> Result<Vec<Entry>, Fault> {
     if name_of(from).is_empty() {
-        return Err(words.bad_subject("from"));
+        return Err(words.bad_subject("from").into());
     }
     if name_of(to).is_empty() {
-        return Err(words.bad_subject("to"));
+        return Err(words.bad_subject("to").into());
     }
     let there = listed(mega, words, to)?;
     if !there.is_empty() {
@@ -432,10 +442,10 @@ fn up_to<'a>(remote: &'a str, above: &str) -> Vec<&'a str> {
 /// went. Each is asked what it holds just before it goes - and goes into the
 /// rubbish bin, so that a file another client put there that moment can
 /// still be brought back.
-fn prune(mega: &Mega, words: Words, remote: &str, above: &str) -> Result<Vec<Entry>, String> {
+fn prune(mega: &Mega, words: Words, remote: &str, above: &str) -> Result<Vec<Entry>, Fault> {
     let folders = up_to(remote, above);
     if folders.is_empty() {
-        return Err(words.bad_subject("above"));
+        return Err(words.bad_subject("above").into());
     }
     let mut taken = Vec::new();
     for folder in folders {
@@ -503,12 +513,16 @@ mod tests {
         let mega = Mega::nowhere();
         let unnamed = serde_json::json!({ "command": "get", "subject": { "remote": "/a" } });
         assert_eq!(
-            answer(&mega, Words::English, "cancel", &unnamed).unwrap_err(),
+            answer(&mega, Words::English, "cancel", &unnamed)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("local")
         );
         let unknown = serde_json::json!({ "command": "list", "subject": { "local": "a" } });
         assert_eq!(
-            answer(&mega, Words::English, "cancel", &unknown).unwrap_err(),
+            answer(&mega, Words::English, "cancel", &unknown)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("command")
         );
     }
@@ -522,7 +536,7 @@ mod tests {
         };
         assert_eq!(
             failure(Words::English, "put", &said),
-            Words::English.not_logged_in()
+            Fault::of_settings(Words::English.not_logged_in())
         );
         let other = Said {
             code: 9,
@@ -531,8 +545,18 @@ mod tests {
         };
         assert_eq!(
             failure(Words::English, "put", &other),
-            "MEGA could not send the file: Over quota"
+            Fault {
+                said: "MEGA could not send the file: Over quota".into(),
+                stop: Some(Stop::Quota),
+            }
         );
+        // One file refused says nothing of the next.
+        let refused = Said {
+            code: 11,
+            out: String::new(),
+            err: "Access denied".into(),
+        };
+        assert_eq!(failure(Words::English, "put", &refused).stop, None);
     }
 
     #[test]
@@ -541,12 +565,16 @@ mod tests {
         let sized =
             |size: &str| serde_json::json!({ "remote": "/a.png", "size": size, "local": "a.jpg" });
         assert_eq!(
-            answer(&mega, Words::English, "picture", &sized("huge")).unwrap_err(),
+            answer(&mega, Words::English, "picture", &sized("huge"))
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("size")
         );
         let nowhere = serde_json::json!({ "remote": "/a.png", "size": "thumb" });
         assert_eq!(
-            answer(&mega, Words::English, "picture", &nowhere).unwrap_err(),
+            answer(&mega, Words::English, "picture", &nowhere)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("local")
         );
         assert_eq!(
@@ -564,17 +592,23 @@ mod tests {
         let mega = Mega::nowhere();
         let to_nowhere = serde_json::json!({ "from": "/a.wav" });
         assert_eq!(
-            answer(&mega, Words::English, "move", &to_nowhere).unwrap_err(),
+            answer(&mega, Words::English, "move", &to_nowhere)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("to")
         );
         let from_the_top = serde_json::json!({ "from": "/", "to": "/b/a.wav" });
         assert_eq!(
-            answer(&mega, Words::English, "move", &from_the_top).unwrap_err(),
+            answer(&mega, Words::English, "move", &from_the_top)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("from")
         );
         let onto_the_top = serde_json::json!({ "from": "/a.wav", "to": "/" });
         assert_eq!(
-            answer(&mega, Words::English, "move", &onto_the_top).unwrap_err(),
+            answer(&mega, Words::English, "move", &onto_the_top)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("to")
         );
     }
@@ -592,7 +626,9 @@ mod tests {
         let mega = Mega::nowhere();
         let itself = serde_json::json!({ "remote": "/Dusk", "above": "/Dusk" });
         assert_eq!(
-            answer(&mega, Words::English, "prune", &itself).unwrap_err(),
+            answer(&mega, Words::English, "prune", &itself)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("above")
         );
     }
@@ -603,11 +639,14 @@ mod tests {
         assert!(
             answer(&mega, Words::English, "share", &Value::Null)
                 .unwrap_err()
+                .said
                 .contains("share")
         );
         let no_size = serde_json::json!({ "local": "a.wav", "remote": "/a.wav" });
         assert_eq!(
-            answer(&mega, Words::English, "put", &no_size).unwrap_err(),
+            answer(&mega, Words::English, "put", &no_size)
+                .unwrap_err()
+                .said,
             Words::English.bad_subject("size")
         );
     }

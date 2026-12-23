@@ -17,7 +17,7 @@ mod words;
 use std::io::Read;
 use std::process::ExitCode;
 
-use protocol::{Invocation, Outcome};
+use protocol::{Fault, Invocation, Outcome};
 use words::Words;
 
 fn main() -> ExitCode {
@@ -72,6 +72,7 @@ fn run() -> Outcome {
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
     mega::Mega::locate(folder, words)
+        .map_err(Fault::of_settings)
         .and_then(|mega| storage::answer(&mega, words, &invocation.command, &invocation.subject))
         .unwrap_or_else(Outcome::failed)
 }

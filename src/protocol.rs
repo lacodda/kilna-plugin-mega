@@ -79,6 +79,44 @@ pub struct Entry {
     pub folder: bool,
 }
 
+/// Why a call did not do, said to a person - and to kilna, when no other
+/// call would do either until something is put right.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub said: String,
+    pub stop: Option<Stop>,
+}
+
+/// What stops every call and not this one alone (kilna v1.27): kilna then
+/// rests its queue, and tries again by itself, rather than fail each file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stop {
+    /// MEGA is not to be reached with what this machine has: MEGAcmd is not
+    /// installed, or not logged in.
+    SignedOut,
+    /// There is no room, or no traffic, left.
+    Quota,
+    /// Nothing answers.
+    Unreachable,
+}
+
+impl Fault {
+    /// A fault of the settings, not of the file.
+    pub fn of_settings(said: String) -> Self {
+        Self {
+            said,
+            stop: Some(Stop::SignedOut),
+        }
+    }
+}
+
+impl From<String> for Fault {
+    fn from(said: String) -> Self {
+        Self { said, stop: None }
+    }
+}
+
 /// What the plugin answers.
 #[derive(Debug, Default, Serialize)]
 pub struct Outcome {
@@ -86,6 +124,8 @@ pub struct Outcome {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Stop>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<Entry>,
     /// The files the command wrote, whole paths: a picture.
@@ -108,9 +148,11 @@ impl Outcome {
         }
     }
 
-    pub fn failed(error: String) -> Self {
+    pub fn failed(fault: impl Into<Fault>) -> Self {
+        let Fault { said, stop } = fault.into();
         Self {
-            error: Some(error),
+            error: Some(said),
+            stop,
             ..Self::default()
         }
     }
@@ -170,5 +212,9 @@ mod tests {
         let pictured = serde_json::to_value(Outcome::files(vec!["C:/kilna/a.jpg".into()])).unwrap();
         assert_eq!(pictured, json!({ "files": ["C:/kilna/a.jpg"] }));
         assert_eq!(serde_json::to_value(Outcome::default()).unwrap(), json!({}));
+        assert_eq!(
+            serde_json::to_value(Outcome::failed(Fault::of_settings("no".into()))).unwrap(),
+            json!({ "error": "no", "stop": "signed_out" })
+        );
     }
 }
